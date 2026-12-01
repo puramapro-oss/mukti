@@ -2,6 +2,7 @@
   "framework": "nextjs",
   "git": {
     "deploymentEnabled": {
+      "fix/mukti-ios-wrapper-qualification": false,
       "fix/accessibility-storage-status-20261112": false,
       "codex/mukti-aurora-lifecycle-20261011": false,
       "codex/mukti-wellbeing-continuity-20261110": false,

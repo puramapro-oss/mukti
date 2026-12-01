@@ -3,6 +3,11 @@ name: Affirmation widget native qualification
 on:
   pull_request:
     paths:
+      - 'capacitor.config.ts'
+      - 'package*.json'
+      - 'public/**'
+      - 'resources/**'
+      - 'scripts/mobile/**'
       - 'native/affirmations/**'
       - 'scripts/widgets/**'
       - '.github/workflows/affirmation-widget-native.yml'
@@ -79,7 +84,7 @@ jobs:
 
   ios:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash
@@ -89,16 +94,15 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: native/affirmations/harness/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Check CocoaPods and Xcodeproj from the runner
         run: |
           pod --version
           ruby -e 'require "xcodeproj"; puts Xcodeproj::VERSION'
 
-      - name: Install isolated Capacitor dependencies
-        working-directory: native/affirmations/harness
-        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install native dependencies from the application lock
+        run: node scripts/mobile/install-wrapper-deps.mjs
 
       - name: Verify real Foundation model and Xcode installer
         run: |
@@ -106,40 +110,61 @@ jobs:
           "$RUNNER_TEMP/mukti-affirmations-tests"
           ruby native/affirmations/ios/tests/installer_test.rb
 
-      - name: Generate iOS host with CocoaPods
-        working-directory: native/affirmations/harness
+      - name: Generate the MUKTI application with CocoaPods
         run: |
           npx --no-install cap add ios --packagemanager CocoaPods
           npx --no-install cap sync ios
 
       - name: Apply widget and verify repeat installation
         run: |
-          ruby scripts/widgets/apply-ios.rb native/affirmations/harness/ios/App
-          shasum -a 256 native/affirmations/harness/ios/App/App.xcodeproj/project.pbxproj native/affirmations/harness/ios/App/App/Info.plist native/affirmations/harness/ios/App/App/Base.lproj/Main.storyboard > "$RUNNER_TEMP/mukti-affirmations-ios-project.sha256"
-          ruby scripts/widgets/apply-ios.rb native/affirmations/harness/ios/App
+          ruby scripts/widgets/apply-ios.rb ios/App
+          shasum -a 256 ios/App/App.xcodeproj/project.pbxproj ios/App/App/Info.plist ios/App/App/Base.lproj/Main.storyboard > "$RUNNER_TEMP/mukti-affirmations-ios-project.sha256"
+          ruby scripts/widgets/apply-ios.rb ios/App
           shasum -a 256 -c "$RUNNER_TEMP/mukti-affirmations-ios-project.sha256"
 
+      - name: Generate application icons and splash screens
+        run: npm exec --yes --package=@capacitor/assets@4.0.0 -- capacitor-assets generate --ios --iconBackgroundColor '#0a0a0f' --iconBackgroundColorDark '#0a0a0f' --splashBackgroundColor '#0a0a0f' --splashBackgroundColorDark '#0a0a0f'
+
       - name: Install final CocoaPods workspace dependencies
-        working-directory: native/affirmations/harness/ios/App
+        working-directory: ios/App
         run: pod install
 
       - name: Compile host and embedded WidgetKit extension without signing
-        working-directory: native/affirmations/harness/ios/App
+        working-directory: ios/App
         run: |
+          scheme=$(jq -r '.ios.scheme // "App"' App/capacitor.config.json)
           xcodebuild build \
             -workspace App.xcworkspace \
-            -scheme App \
-            -configuration Debug \
+            -scheme "$scheme" \
+            -configuration Release \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/mukti-affirmations-derived" \
             CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/mukti-affirmations-ios-build.log"
-          test -d "$RUNNER_TEMP/mukti-affirmations-derived/Build/Products/Debug-iphonesimulator/App.app/PlugIns/MuktiAffirmationWidget.appex"
+          app="$RUNNER_TEMP/mukti-affirmations-derived/Build/Products/Release-iphonesimulator/App.app"
+          widget="$app/PlugIns/MuktiAffirmationWidget.appex"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = dev.purama.mukti
+          test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = dev.purama.mukti.affirmations
+          jq -e '
+            .server.url == "https://mukti.purama.dev" and
+            ([.packageClassList[]] | contains(["HapticsPlugin", "PreferencesPlugin", "PushNotificationsPlugin"]))
+          ' "$app/capacitor.config.json"
+
+      - name: Launch the application on an iPhone simulator
+        run: |
+          device=$(xcrun simctl list devices available --json | jq -er '
+            first(.devices[][] | select(.isAvailable and (.name | startswith("iPhone"))) | .udid)
+          ')
+          xcrun simctl bootstatus "$device" -b
+          app="$RUNNER_TEMP/mukti-affirmations-derived/Build/Products/Release-iphonesimulator/App.app"
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" dev.purama.mukti
+          xcrun simctl get_app_container "$device" dev.purama.mukti app
 
       - name: Package simulator application with its widget
         run: |
           ditto -c -k --sequesterRsrc --keepParent \
-            "$RUNNER_TEMP/mukti-affirmations-derived/Build/Products/Debug-iphonesimulator/App.app" \
+            "$RUNNER_TEMP/mukti-affirmations-derived/Build/Products/Release-iphonesimulator/App.app" \
             "$RUNNER_TEMP/mukti-affirmations-ios-simulator.zip"
 
       - name: Preserve iOS qualification artifacts
