@@ -19,7 +19,6 @@ const config: CapacitorConfig = {
   server: {
     url: "https://mukti.purama.dev",
     androidScheme: "https",
-    iosScheme: "https",
     cleartext: false,
     allowNavigation: ["mukti.purama.dev", "auth.purama.dev", "*.stripe.com"],
   },
@@ -27,7 +26,6 @@ const config: CapacitorConfig = {
     contentInset: "automatic",
     backgroundColor: "#03040a",
     preferredContentMode: "mobile",
-    scheme: "MUKTI",
     limitsNavigationsToAppBoundDomains: false,
   },
   android: {
