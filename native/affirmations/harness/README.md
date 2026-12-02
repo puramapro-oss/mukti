@@ -1,7 +1,7 @@
 # Qualification native des affirmations MUKTI
 
 Ce banc compile les sources natives du dépôt dans une application Capacitor
-minimale, avec **Capacitor 7.6.2** et **Capacitor App 7.1.2** verrouillés. Il utilise
+minimale, avec **Capacitor 7.6.9** et **Capacitor App 7.1.2** verrouillés. Il utilise
 les mêmes installateurs que le pipeline mobile de livraison. Ses dépendances
 publiques permettent de qualifier les widgets sans installer les dépendances web
 privées de MUKTI.
