@@ -3,9 +3,9 @@
 // Usage:
 //   npx tsx scripts/i18n-verify.ts            # rapport seul
 //   npx tsx scripts/i18n-verify.ts --fix      # ajoute les clés manquantes avec valeur FR + suffix _TODO
-//   npx tsx scripts/i18n-verify.ts --strict   # exit 1 si une clé critique manque
+//   npx tsx scripts/i18n-verify.ts --strict   # exit 1 si une clé manque ou reste provisoire/invalide
 //
-// Exit code 0 si toutes les locales = 100 % de couverture des clés FR (source).
+// La couverture mesure les clés non vides et sans marqueur provisoire, pas la qualité linguistique.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -75,6 +75,10 @@ function isCritical(key: string): boolean {
   return CRITICAL_KEY_PREFIXES.some((p) => key.startsWith(p))
 }
 
+function isUsable(value: string): boolean {
+  return value.trim().length > 0 && !/⟦TODO(?:\s|⟧)|_TODO\b/i.test(value)
+}
+
 function main(): void {
   const sourceFlat = loadLocale(SOURCE)
   if (!sourceFlat) {
@@ -83,9 +87,13 @@ function main(): void {
   }
   const sourceKeys = new Set(sourceFlat.map(dottedKey))
   const total = sourceKeys.size
+  if (total === 0 || sourceFlat.some((e) => !isUsable(e.value))) {
+    console.error('✗ Catalogue source vide ou provisoire.')
+    process.exit(2)
+  }
   console.log(`📖 Source : ${SOURCE}.json — ${total} clés\n`)
 
-  const report: Array<{ locale: string; missing: string[]; extra: string[]; coverage: number; critical: number }> = []
+  const report: Array<{ locale: string; missing: string[]; invalid: string[]; extra: string[]; coverage: number; critical: number }> = []
   let strictFail = false
 
   for (const locale of LOCALES_EXTENDED) {
@@ -94,7 +102,7 @@ function main(): void {
     if (!flat) {
       console.warn(`⚠ ${locale.padEnd(3)} : fichier absent (messages/${locale}.json)`)
       const missingAll = Array.from(sourceKeys)
-      report.push({ locale, missing: missingAll, extra: [], coverage: 0, critical: 0 })
+      report.push({ locale, missing: missingAll, invalid: [], extra: [], coverage: 0, critical: missingAll.filter(isCritical).length })
       if (STRICT) strictFail = true
       if (FIX) {
         // Créer le fichier from-scratch avec FR fallback + suffix ⟦TODO⟧
@@ -113,12 +121,13 @@ function main(): void {
     const localeKeys = new Set(flat.map(dottedKey))
     const missing = Array.from(sourceKeys).filter((k) => !localeKeys.has(k))
     const extra = Array.from(localeKeys).filter((k) => !sourceKeys.has(k))
-    const coverage = ((total - missing.length) / total) * 100
-    const criticalMissing = missing.filter(isCritical)
+    const invalid = flat.filter((e) => sourceKeys.has(dottedKey(e)) && !isUsable(e.value)).map(dottedKey)
+    const coverage = ((total - missing.length - invalid.length) / total) * 100
+    const criticalMissing = [...missing, ...invalid].filter(isCritical)
 
-    report.push({ locale, missing, extra, coverage, critical: criticalMissing.length })
+    report.push({ locale, missing, invalid, extra, coverage, critical: criticalMissing.length })
 
-    if (STRICT && criticalMissing.length > 0) strictFail = true
+    if (STRICT && (missing.length > 0 || invalid.length > 0)) strictFail = true
 
     if (FIX && (missing.length > 0 || extra.length > 0)) {
       const sourceMap = new Map(sourceFlat.map((e) => [dottedKey(e), e.value]))
@@ -142,26 +151,27 @@ function main(): void {
   }
 
   console.log('\n──────────────────────────────────────────────────────')
-  console.log('Locale | Coverage | Missing | Extra | Critical missing')
+  console.log('Locale | Coverage | Missing | Invalid | Extra | Critical missing/invalid')
   console.log('──────────────────────────────────────────────────────')
   for (const r of report) {
     const cov = r.coverage.toFixed(1).padStart(5) + '%'
     const ico = r.coverage === 100 ? '✓' : r.critical > 0 ? '✗' : '·'
     console.log(
-      `${ico} ${r.locale.padEnd(4)}|  ${cov}  |  ${String(r.missing.length).padStart(4)}  |  ${String(r.extra.length).padStart(4)} |  ${String(r.critical).padStart(4)}`,
+      `${ico} ${r.locale.padEnd(4)}|  ${cov}  |  ${String(r.missing.length).padStart(4)}  |  ${String(r.invalid.length).padStart(4)}  |  ${String(r.extra.length).padStart(4)} |  ${String(r.critical).padStart(4)}`,
     )
   }
   console.log('──────────────────────────────────────────────────────\n')
 
   const allComplete = report.every((r) => r.coverage === 100)
   const totalMissing = report.reduce((s, r) => s + r.missing.length, 0)
+  const totalInvalid = report.reduce((s, r) => s + r.invalid.length, 0)
   const totalCritical = report.reduce((s, r) => s + r.critical, 0)
 
-  console.log(`Résumé : ${allComplete ? '🎉 100 % couverture' : `${totalMissing} clés manquantes au total`}`)
-  if (totalCritical > 0) console.log(`⚠ ${totalCritical} clés critiques manquantes`)
+  console.log(`Résumé : ${allComplete ? '100 % couverture structurelle (qualité linguistique non validée)' : `${totalMissing} clés manquantes, ${totalInvalid} invalides ou provisoires`}`)
+  if (totalCritical > 0) console.log(`⚠ ${totalCritical} clés critiques manquantes ou invalides`)
 
   if (STRICT && strictFail) {
-    console.error('\n✗ Mode strict : clés critiques manquantes détectées.')
+    console.error('\n✗ Mode strict : clés manquantes ou invalides détectées.')
     process.exit(1)
   }
   if (FIX) {
